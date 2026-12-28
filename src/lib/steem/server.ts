@@ -687,6 +687,51 @@ export class SteemService {
   }
 
   /**
+   * Tags assigned to an account by Conveyor (conveyor.get_tags_for_user).
+   * Signed by the service account: requires CONVEYOR_USERNAME and
+   * CONVEYOR_POSTING_WIF env vars.
+   *
+   * Conveyor decodes `params` into a struct, so the parameters have to be a
+   * named object. The legacy TypeScript server sent a positional array; the
+   * Go implementation answers an array with -32602 Invalid params.
+   */
+  static async getTagsForUser(uid: string): Promise<string[]> {
+    const conveyorUsername = process.env.CONVEYOR_USERNAME;
+    const conveyorWif = process.env.CONVEYOR_POSTING_WIF;
+
+    if (!conveyorUsername || !conveyorWif) {
+      throw new Error(
+        'CONVEYOR_USERNAME / CONVEYOR_POSTING_WIF not configured'
+      );
+    }
+
+    return withFailover(async () => {
+      ensureConfigured();
+      const api = steem.api as unknown as {
+        signedCallAsync?: (
+          method: string,
+          params: unknown,
+          account: string,
+          key: string
+        ) => Promise<unknown>;
+      };
+      if (typeof api.signedCallAsync !== 'function') {
+        throw new Error('steem.api.signedCallAsync is not available');
+      }
+      const tags = await api.signedCallAsync(
+        'conveyor.get_tags_for_user',
+        { uid },
+        conveyorUsername,
+        conveyorWif
+      );
+      if (!Array.isArray(tags)) {
+        throw new Error('conveyor.get_tags_for_user returned an unexpected result');
+      }
+      return tags.filter((tag): tag is string => typeof tag === 'string');
+    });
+  }
+
+  /**
    * Validate the CONVEYOR recovery-signing configuration (high-value secret).
    *
    * CONVEYOR_POSTING_WIF signs on-chain `request_account_recovery`, so a
